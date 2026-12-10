@@ -150,15 +150,9 @@ resource "google_storage_bucket_iam_member" "deploy_tfstate_access" {
   member = "serviceAccount:${google_service_account.github_deploy.email}"
 }
 
-# Only main branch or production environment can impersonate the deploy SA
+# Only workflows running on refs/heads/main of this repo (enforced by provider attribute_condition) can impersonate the deploy SA
 resource "google_service_account_iam_member" "github_deploy_wif_main" {
   service_account_id = google_service_account.github_deploy.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject/repo:${var.github_repo}:ref:refs/heads/main"
-}
-
-resource "google_service_account_iam_member" "github_deploy_wif_prod_env" {
-  service_account_id = google_service_account.github_deploy.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject/repo:${var.github_repo}:environment:production"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.ref/refs/heads/main"
 }
