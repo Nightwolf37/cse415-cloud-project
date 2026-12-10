@@ -15,3 +15,9 @@ variable "github_repo" {
   type        = string
   default     = "Nightwolf37/cse415-cloud-project"
 }
+
+variable "github_sub_prefix" {
+  description = "GitHub OIDC sub claim prefix (includes immutable owner/repo IDs)"
+  type        = string
+  default     = "repo:Nightwolf37@79461296/cse415-cloud-project@1479770582"
+}
