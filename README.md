@@ -120,10 +120,14 @@ terraform apply
 
 ### Step 4 — Tear Down When Idle / After Demo
 Always destroy AWS first (reverse dependency order), then GCP:
-```bash
-cd infra/aws && terraform init && terraform destroy
-cd ../gcp && terraform init && terraform destroy
+```powershell
+# If authenticated via `aws login`, export short-lived session creds for Terraform first:
+(aws configure export-credentials --format powershell) | Out-String | Invoke-Expression
+cd infra/aws; terraform init; terraform destroy
+cd ../gcp; terraform init; terraform destroy
 ```
+
+> **OIDC Security Note:** Both AWS (`bootstrap-aws`) and GCP (`bootstrap-gcp`) restrict GitHub Actions OIDC tokens using GitHub's immutable owner/repository identifiers (`repo:Nightwolf37@79461296/cse415-cloud-project@1479770582`) and branch conditions (`refs/heads/main` for deploy roles), with zero long-lived cloud secrets stored in GitHub.
 
 ---
 
