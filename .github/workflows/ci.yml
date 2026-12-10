@@ -1,0 +1,201 @@
+name: CI — Checks & Terraform Plan
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+env:
+  GCP_PROJECT_ID: studynest-cse415
+  GCP_REGION: europe-west3
+  AWS_REGION: eu-north-1
+  TERRAFORM_VERSION: "1.10.5"
+
+jobs:
+  app-checks:
+    name: Typecheck, Test & Build Apps
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check API (apps/api)
+        working-directory: apps/api
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Check Verifier Lambda (apps/verifier-lambda)
+        working-directory: apps/verifier-lambda
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Check Web SPA (apps/web)
+        working-directory: apps/web
+        env:
+          VITE_ENTRA_TENANT_ID: ${{ vars.ENTRA_TENANT_ID || '708fd725-93c6-4bc6-ad90-362a82d926fa' }}
+          VITE_ENTRA_SPA_CLIENT_ID: ${{ vars.ENTRA_SPA_CLIENT_ID || '4f1fa9e9-ea2b-4cac-9d97-25031fc56e65' }}
+          VITE_ENTRA_API_CLIENT_ID: ${{ vars.ENTRA_API_CLIENT_ID || '198dd5c5-a54d-47f9-8ce0-00b55d35f977' }}
+          VITE_GA4_MEASUREMENT_ID: ${{ vars.GA4_MEASUREMENT_ID || 'G-CC2MH0FH1R' }}
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  terraform-plan-gcp:
+    name: Terraform Plan (GCP)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to GCP via Workload Identity Federation (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAN_SA || 'github-terraform-plan@studynest-cse415.iam.gserviceaccount.com' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive infra/
+
+      - name: Terraform Init & Validate (GCP)
+        working-directory: infra/gcp
+        run: |
+          terraform init -input=false
+          terraform validate
+
+      - name: Terraform Plan (GCP)
+        id: plan
+        working-directory: infra/gcp
+        continue-on-error: true
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      - name: Post GCP Plan Comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const output = `### Terraform Plan — GCP (\`infra/gcp\`)
+            Status: **${{ steps.plan.outcome }}**
+            <details><summary>Show Plan</summary>
+
+            \`\`\`terraform
+            ${process.env.PLAN_OUT.slice(0, 60000)}
+            \`\`\`
+            </details>`;
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            });
+        env:
+          PLAN_OUT: ${{ steps.plan.outputs.stdout || steps.plan.outputs.stderr }}
+
+      - name: Fail if GCP Plan Failed
+        if: steps.plan.outcome == 'failure'
+        run: exit 1
+
+  terraform-plan-aws:
+    name: Terraform Plan (AWS)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 & Build Lambda Bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build Verifier Lambda
+        working-directory: apps/verifier-lambda
+        run: |
+          npm ci
+          npm run build
+
+      - name: Authenticate to GCP via OIDC (for GCP remote state read)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAN_SA || 'github-terraform-plan@studynest-cse415.iam.gserviceaccount.com' }}
+
+      - name: Authenticate to AWS via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN || 'arn:aws:iam::711419313796:role/studynest-github-terraform-plan' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Init & Validate (AWS)
+        working-directory: infra/aws
+        run: |
+          terraform init -input=false
+          terraform validate
+
+      - name: Terraform Plan (AWS)
+        id: plan
+        working-directory: infra/aws
+        continue-on-error: true
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      - name: Post AWS Plan Comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const output = `### Terraform Plan — AWS (\`infra/aws\`)
+            Status: **${{ steps.plan.outcome }}**
+            <details><summary>Show Plan</summary>
+
+            \`\`\`terraform
+            ${process.env.PLAN_OUT.slice(0, 60000)}
+            \`\`\`
+            </details>`;
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            });
+        env:
+          PLAN_OUT: ${{ steps.plan.outputs.stdout || steps.plan.outputs.stderr }}
+
+      - name: Fail if AWS Plan Failed
+        if: steps.plan.outcome == 'failure'
+        run: exit 1

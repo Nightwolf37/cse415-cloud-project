@@ -1,0 +1,176 @@
+name: CD — Deploy Multi-Cloud (GCP + AWS)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: studynest-cse415
+  GCP_REGION: europe-west3
+  AWS_REGION: eu-north-1
+  TERRAFORM_VERSION: "1.10.5"
+
+jobs:
+  deploy-gcp-infra:
+    name: 1. Apply GCP Terraform
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to GCP via Workload Identity Federation (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA || 'github-terraform-deploy@studynest-cse415.iam.gserviceaccount.com' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Init & Apply (GCP)
+        working-directory: infra/gcp
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
+
+  deploy-aws-infra:
+    name: 2. Apply AWS Terraform & Lambda
+    needs: [deploy-gcp-infra]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Test & Bundle Verifier Lambda
+        working-directory: apps/verifier-lambda
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Authenticate to GCP via OIDC (read GCP remote state)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA || 'github-terraform-deploy@studynest-cse415.iam.gserviceaccount.com' }}
+
+      - name: Authenticate to AWS via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN || 'arn:aws:iam::711419313796:role/studynest-github-terraform-deploy' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Init & Apply (AWS)
+        working-directory: infra/aws
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
+
+  deploy-api:
+    name: 3. Build & Deploy Cloud Run API
+    needs: [deploy-gcp-infra]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 & Run API Tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Test API
+        working-directory: apps/api
+        run: |
+          npm ci
+          npm test
+
+      - name: Authenticate to GCP via OIDC
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA || 'github-terraform-deploy@studynest-cse415.iam.gserviceaccount.com' }}
+
+      - name: Setup Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.GCP_REGION }}-docker.pkg.dev --quiet
+
+      - name: Build & Push Container Image
+        env:
+          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/studynest/api:${{ github.sha }}
+        run: |
+          docker build -t "$IMAGE" apps/api
+          docker push "$IMAGE"
+
+      - name: Deploy Image to Cloud Run
+        env:
+          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/studynest/api:${{ github.sha }}
+        run: |
+          gcloud run services update studynest-api \
+            --image="$IMAGE" \
+            --region="${{ env.GCP_REGION }}" \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --quiet
+
+  deploy-web:
+    name: 4. Build & Deploy Firebase Hosting SPA
+    needs: [deploy-gcp-infra, deploy-aws-infra, deploy-api]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build SPA
+        working-directory: apps/web
+        env:
+          VITE_ENTRA_TENANT_ID: ${{ vars.ENTRA_TENANT_ID || '708fd725-93c6-4bc6-ad90-362a82d926fa' }}
+          VITE_ENTRA_SPA_CLIENT_ID: ${{ vars.ENTRA_SPA_CLIENT_ID || '4f1fa9e9-ea2b-4cac-9d97-25031fc56e65' }}
+          VITE_ENTRA_API_CLIENT_ID: ${{ vars.ENTRA_API_CLIENT_ID || '198dd5c5-a54d-47f9-8ce0-00b55d35f977' }}
+          VITE_GA4_MEASUREMENT_ID: ${{ vars.GA4_MEASUREMENT_ID || 'G-CC2MH0FH1R' }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Authenticate to GCP via OIDC
+        id: gcp_auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA || 'github-terraform-deploy@studynest-cse415.iam.gserviceaccount.com' }}
+
+      - name: Deploy to Firebase Hosting
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ steps.gcp_auth.outputs.credentials_file_path }}
+        run: npx --yes firebase-tools deploy --only hosting --project "${{ env.GCP_PROJECT_ID }}" --non-interactive
