@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>StudyNest — Multi-Cloud Study Planner</title>
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=%VITE_GA4_MEASUREMENT_ID%"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      window.gtag = gtag;
+      if ("%VITE_GA4_MEASUREMENT_ID%" && !"%VITE_GA4_MEASUREMENT_ID%".startsWith("%")) {
+        gtag("js", new Date());
+        gtag("config", "%VITE_GA4_MEASUREMENT_ID%");
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

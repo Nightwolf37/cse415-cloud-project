@@ -14,18 +14,23 @@ export function initAnalytics(): void {
   }
   initialized = true;
 
-  const script = document.createElement("script");
-  script.async = true;
-  script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(MEASUREMENT_ID)}`;
-  document.head.appendChild(script);
+  // index.html loads gtag.js and defines window.gtag using `arguments`.
+  // Fallback only if window.gtag was not already initialized in index.html.
+  if (typeof window.gtag !== "function") {
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(MEASUREMENT_ID)}`;
+    document.head.appendChild(script);
 
-  window.dataLayer = window.dataLayer || [];
-  window.gtag = function gtag(...args: unknown[]) {
-    window.dataLayer!.push(args);
-  };
-
-  window.gtag("js", new Date());
-  window.gtag("config", MEASUREMENT_ID);
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function gtag() {
+      // gtag.js requires the native Arguments object in dataLayer, not an Array
+      // eslint-disable-next-line prefer-rest-params
+      window.dataLayer!.push(arguments);
+    };
+    window.gtag("js", new Date());
+    window.gtag("config", MEASUREMENT_ID);
+  }
 }
 
 export function trackEvent(
