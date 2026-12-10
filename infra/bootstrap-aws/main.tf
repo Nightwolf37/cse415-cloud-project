@@ -207,12 +207,20 @@ data "aws_iam_policy_document" "github_deploy_permissions" {
   }
 
   statement {
+    sid    = "DescribeLogs"
+    effect = "Allow"
+    actions = [
+      "logs:DescribeLogGroups",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
     sid    = "ManageLogs"
     effect = "Allow"
     actions = [
       "logs:CreateLogGroup",
       "logs:DeleteLogGroup",
-      "logs:DescribeLogGroups",
       "logs:ListTagsForResource",
       "logs:TagResource",
       "logs:UntagResource",
