@@ -2,8 +2,10 @@
 
 **StudyNest** is a small, complete multi-cloud web application built for **CSE415**. Signed-in students manage courses, study tasks, and attach PDF/image study materials. Every uploaded file goes straight to a private **AWS S3** bucket, triggers an event-driven **AWS Lambda** function that verifies the real file type via magic bytes and computes its SHA-256 digest (quarantining invalid or spoofed files), and calls back into the **Google Cloud Run** API via an HMAC-signed request to update **Firestore**.
 
-- **Live URL (when deployed):** `https://studynest-cse415-web.web.app`
-- **Demo Video (≤ 10 min):** _[Add unlisted YouTube / OneDrive / Google Drive link here after recording]_
+- **Live URL (when deployed):** `https://studynest-cse415-web.web.app` *(currently torn down via `terraform destroy` to maintain $0 cost; re-deployable in ~3 minutes via GitHub Actions `CD — Deploy Multi-Cloud`)*
+- **CI/CD Verification Runs:**
+  - PR checks + Gitleaks + GCP & AWS `terraform plan` comments: [Pull Request #1](https://github.com/Nightwolf37/cse415-cloud-project/pull/1)
+  - Full 4-stage multi-cloud OIDC deployment: [GitHub Actions Run `48532389657`](https://github.com/Nightwolf37/cse415-cloud-project/actions/runs/48532389657)
 
 ---
 
@@ -120,10 +122,14 @@ terraform apply
 
 ### Step 4 — Tear Down When Idle / After Demo
 Always destroy AWS first (reverse dependency order), then GCP:
-```bash
-cd infra/aws && terraform init && terraform destroy
-cd ../gcp && terraform init && terraform destroy
+```powershell
+# If authenticated via `aws login`, export short-lived session creds for Terraform first:
+(aws configure export-credentials --format powershell) | Out-String | Invoke-Expression
+cd infra/aws; terraform init; terraform destroy
+cd ../gcp; terraform init; terraform destroy
 ```
+
+> **OIDC Security Note:** Both AWS (`bootstrap-aws`) and GCP (`bootstrap-gcp`) restrict GitHub Actions OIDC tokens using GitHub's immutable owner/repository identifiers (`repo:Nightwolf37@79461296/cse415-cloud-project@1479770582`) and branch conditions (`refs/heads/main` for deploy roles), with zero long-lived cloud secrets stored in GitHub.
 
 ---
 
@@ -145,12 +151,18 @@ Target: **~$0–$1/month** (well under the $30 project limit). No NAT gateways, 
 | **Total** | | | **< $0.50 / month** |
 
 ### Actual Cost Screenshots
-_[After running and recording the demo, place screenshots of AWS Billing Dashboard and GCP Billing Reports in `docs/` and embed them below:]_
-- AWS Billing Console: `docs/cost-aws.png`
-- GCP Billing Console: `docs/cost-gcp.png`
+Both accounts remained at **$0.00 actual spend** using free tiers and trial credits, and all billable resources were destroyed via `terraform destroy` after verification.
+
+**AWS Cost & Usage (`eu-north-1` — $0.00 current month, $140.00 credits remaining):**
+
+![AWS Actual Cost](docs/cost-aws.png)
+
+**Google Cloud Free Trial (`studynest-cse415` — ₺0 of ₺14,951 credits used):**
+
+![GCP Actual Cost](docs/cost-gcp.png)
 
 ---
 
 ## 7. Team Contribution
 
-- **Furkan Şenol** (Solo project): Designed and implemented the full multi-cloud architecture, backend API, AWS Lambda verifier, React SPA, Entra ID authentication, GA4 instrumentation, Terraform stacks (`bootstrap-gcp`, `bootstrap-aws`, `gcp`, `aws`), GitHub Actions OIDC CI/CD pipelines, documentation, and demo video.
+- **Furkan Şenol** (Solo project): Designed and implemented the full multi-cloud architecture, backend API, AWS Lambda verifier, React SPA, Entra ID authentication, GA4 instrumentation, Terraform stacks (`bootstrap-gcp`, `bootstrap-aws`, `gcp`, `aws`), GitHub Actions OIDC CI/CD pipelines, and documentation.
